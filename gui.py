@@ -141,27 +141,84 @@ class ClipProcessorApp(tk.Tk):
     def _build_settings_panel(self, parent):
         frame = self._card(parent, "⚙  SETTINGS")
 
+        # ── Whisper model picker ──
         tk.Label(frame, text="Whisper Model", font=FONT_SMALL,
             bg=BG_CARD, fg=TEXT_DIM).pack(anchor=tk.W, padx=10)
 
-        self.model_var = tk.StringVar(value="base")
-        model_hints = {"tiny": "fastest", "base": "recommended ✓", "small": "better quality", "medium": "best/slowest"}
+        self.model_var = tk.StringVar(value="large-v3")
+        model_hints = {
+            "tiny":     "fastest, least accurate",
+            "base":     "fast, decent English",
+            "small":    "good balance",
+            "medium":   "better on mixed languages",
+            "large-v3": "best for Darija + English ✓",
+        }
         box = ttk.Combobox(frame, textvariable=self.model_var,
-            values=list(model_hints.keys()), state="readonly", width=14)
+            values=list(model_hints.keys()), state="readonly", width=16)
         box.pack(anchor=tk.W, padx=10, pady=(2, 2))
-        self.model_hint = tk.Label(frame, text="→ recommended ✓",
-            font=FONT_SMALL, bg=BG_CARD, fg=TEXT_DIM)
+        self.model_hint = tk.Label(frame,
+            text="→ best for Darija + English ✓",
+            font=FONT_SMALL, bg=BG_CARD, fg=ACCENT)
         self.model_hint.pack(anchor=tk.W, padx=10, pady=(0, 8))
-        box.bind("<<ComboboxSelected>>",
-            lambda e: self.model_hint.config(text=f"→ {model_hints.get(self.model_var.get(), '')}"))
+        box.bind("<<ComboboxSelected>>", lambda e: self.model_hint.config(
+            text=f"→ {model_hints.get(self.model_var.get(), '')}",
+            fg=ACCENT if self.model_var.get() == "large-v3" else TEXT_DIM))
 
+        # ── Other sliders ──
         self._slider(frame, "Silence Threshold (dB)", "silence_thresh", -50, -15, -35)
         self._slider(frame, "Motion Threshold", "motion_thresh", 2, 20, 8)
-        self._slider(frame, "Caption Confidence %", "confidence", 30, 95, 65)
-        tk.Label(frame, text="raise if wrong words appear", font=FONT_SMALL, bg=BG_CARD, fg=TEXT_DIM).pack(anchor=tk.W, padx=10, pady=(0,8))
-        self._slider(frame, "Caption Confidence %", "confidence", 30, 95, 65)
-        tk.Label(frame, text="raise if wrong words appear",
-            font=FONT_SMALL, bg=BG_CARD, fg=TEXT_DIM).pack(anchor=tk.W, padx=10, pady=(0, 8))
+
+        # ── Confidence slider with toggle ──
+        self.use_confidence = tk.BooleanVar(value=True)
+        conf_check_row = tk.Frame(frame, bg=BG_CARD)
+        conf_check_row.pack(fill=tk.X, padx=10, pady=(4, 0))
+        tk.Checkbutton(conf_check_row,
+            text="Caption Confidence Filter",
+            variable=self.use_confidence,
+            bg=BG_CARD, fg=TEXT_BRIGHT, selectcolor=BG_INPUT,
+            activebackground=BG_CARD, activeforeground=ACCENT,
+            font=FONT_SMALL, bd=0, highlightthickness=0,
+            command=lambda: self._toggle_confidence_ui()
+        ).pack(side=tk.LEFT)
+        tk.Label(conf_check_row, text="(uncheck = show all words)",
+            font=FONT_SMALL, bg=BG_CARD, fg=TEXT_DIM).pack(side=tk.LEFT, padx=4)
+
+        self.conf_frame = tk.Frame(frame, bg=BG_CARD)
+        self.conf_frame.pack(fill=tk.X, padx=10, pady=(2, 2))
+        self.confidence_var = tk.DoubleVar(value=75)
+        conf_val = tk.Label(self.conf_frame, text="75", font=FONT_SMALL,
+            bg=BG_CARD, fg=ACCENT, width=4)
+        conf_val.pack(side=tk.RIGHT)
+
+        self.conf_hint = tk.Label(frame, font=FONT_SMALL, bg=BG_CARD,
+            fg=TEXT_DIM, justify=tk.LEFT)
+        self.conf_hint.pack(anchor=tk.W, padx=10, pady=(0, 8))
+
+        def on_conf_change(v):
+            val = int(float(v))
+            conf_val.config(text=str(val))
+            if val <= 45:
+                hint, col = "shows everything incl. guesses", WARNING
+            elif val <= 60:
+                hint, col = "shows most words, some errors", WARNING
+            elif val <= 70:
+                hint, col = "balanced — decent starting point", TEXT_DIM
+            elif val <= 80:
+                hint, col = "recommended for Darija mix ✓", SUCCESS
+            elif val <= 88:
+                hint, col = "strict — skips unclear words", TEXT_DIM
+            else:
+                hint, col = "very strict — few captions shown", ERROR_RED
+            self.conf_hint.config(text=f"→ {hint}", fg=col)
+
+        tk.Scale(self.conf_frame, variable=self.confidence_var, from_=30, to=95,
+            orient=tk.HORIZONTAL, bg=BG_CARD, fg=TEXT_DIM,
+            troughcolor=BG_INPUT, highlightthickness=0,
+            sliderrelief="flat", bd=0, showvalue=False,
+            command=on_conf_change,
+        ).pack(fill=tk.X, expand=True, side=tk.LEFT)
+
+        on_conf_change(75)
 
     # ── Keywords Panel ────────────────────────────────────────────────────────
     def _build_keywords_panel(self, parent):
@@ -192,6 +249,19 @@ class ClipProcessorApp(tk.Tk):
 
         self._btn(frame, "SAVE KEYWORDS", self._save_keywords, SUCCESS,
             font=FONT_SMALL, pady=4).pack(anchor=tk.W, padx=10, pady=(0, 8))
+
+    def _toggle_confidence_ui(self):
+        """Enable/disable confidence slider based on checkbox."""
+        state = "normal" if self.use_confidence.get() else "disabled"
+        for child in self.conf_frame.winfo_children():
+            try:
+                child.config(state=state)
+            except Exception:
+                pass
+        if self.use_confidence.get():
+            self.conf_hint.config(text=self.conf_hint.cget("text"))
+        else:
+            self.conf_hint.config(text="→ all words shown, no filtering", fg=WARNING)
 
     def _save_keywords(self):
         raw = self.keyword_text.get("1.0", tk.END)
@@ -369,7 +439,7 @@ class ClipProcessorApp(tk.Tk):
                 silence_threshold=float(self.silence_thresh_var.get()),
                 motion_threshold=float(self.motion_thresh_var.get()),
                 log=lambda msg: self.log_queue.put(("log", msg)),
-                caption_confidence=float(self.confidence_var.get()) / 100.0,
+                caption_confidence=float(self.confidence_var.get()) / 100.0 if self.use_confidence.get() else 0.0,
                 on_clip_done=on_done,
                 on_complete=on_complete,
                 stop_event=self.stop_event,

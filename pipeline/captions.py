@@ -25,7 +25,7 @@ from .transcribe import Word, build_caption_groups
 # Whisper returns a probability per word. Below this threshold = skip the word.
 # 0.65 removes most hallucinations while keeping clear speech.
 # Raise to 0.75+ if you still see wrong words. Lower to 0.5 to show more.
-CONFIDENCE_THRESHOLD = 0.65
+CONFIDENCE_THRESHOLD = 0.75
 
 
 # ── Font Detection ────────────────────────────────────────────────────────────

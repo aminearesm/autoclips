@@ -10,6 +10,8 @@ import torch
 import subprocess
 import json
 import re
+import os
+import tempfile
 import numpy as np
 from dataclasses import dataclass
 from typing import List, Optional
@@ -221,10 +223,69 @@ def get_device() -> str:
     return "cuda" if torch.cuda.is_available() else "cpu"
 
 
-def load_model(model_size: str = "base") -> whisper.Whisper:
+def load_model(model_size: str = "large-v3") -> whisper.Whisper:
     device = get_device()
     print(f"Loading Whisper '{model_size}' on {device.upper()}...")
     return whisper.load_model(model_size, device=device)
+
+
+
+def extract_voice_audio(video_path: str, progress_callback=None) -> str:
+    """
+    Extract and enhance voice frequencies from mixed game+mic audio.
+    
+    The problem: game audio (gunshots, music, footsteps) drowns out your voice.
+    Whisper hears the whole mix and gets confused, producing garbage like "sticksie".
+    
+    The fix:
+      1. Bandpass filter 150Hz-3400Hz  — isolates human voice frequencies
+      2. Dynamic normalization          — brings quiet voice up to Whisper-readable level
+      3. Noise gate                     — silences parts with no voice activity
+    
+    Returns path to a temp WAV file. Caller must delete it after use.
+    """
+    if progress_callback:
+        progress_callback("Extracting voice from audio...")
+
+    tmp = tempfile.NamedTemporaryFile(suffix="_voice.wav", delete=False)
+    tmp.close()
+    out_path = tmp.name
+
+    # Audio filter chain:
+    # highpass=150Hz    — removes bass rumble, gunshots, explosions
+    # lowpass=3400Hz    — removes high-freq game sounds, keeps voice clarity
+    # dynaudnorm        — normalises volume dynamically so quiet speech is audible
+    # afftdn            — FFT-based noise reduction (reduces constant game bg noise)
+    af = (
+        "highpass=f=150,"
+        "lowpass=f=3400,"
+        "dynaudnorm=f=150:g=15:p=0.95,"
+        "afftdn=nf=-20"
+    )
+
+    cmd = [
+        "ffmpeg", "-y",
+        "-i", video_path,
+        "-vn",             # no video
+        "-af", af,
+        "-ar", "16000",    # Whisper's native sample rate
+        "-ac", "1",        # mono — Whisper prefers mono
+        "-f", "wav",
+        out_path
+    ]
+
+    result = subprocess.run(cmd, capture_output=True, text=True)
+    if result.returncode != 0:
+        # Fallback: just extract audio as-is without enhancement
+        if progress_callback:
+            progress_callback("Voice filter failed, using raw audio...")
+        cmd_fallback = [
+            "ffmpeg", "-y", "-i", video_path,
+            "-vn", "-ar", "16000", "-ac", "1", "-f", "wav", out_path
+        ]
+        subprocess.run(cmd_fallback, capture_output=True)
+
+    return out_path
 
 
 def transcribe_audio(
@@ -234,26 +295,42 @@ def transcribe_audio(
     language: str = "en",
     progress_callback=None,
 ) -> List[Word]:
-    """Transcribe video audio → word-level timestamps."""
+    """
+    Transcribe video audio → word-level timestamps.
+    
+    Automatically extracts and enhances voice frequencies before passing
+    to Whisper — this fixes the core problem where game audio (gunshots,
+    music, footsteps) causes Whisper to hallucinate garbage words.
+    """
     if model is None:
         model = load_model(model_size)
+
+    # Step 1: Extract voice-only audio (removes game sounds for Whisper)
+    voice_path = extract_voice_audio(video_path, progress_callback)
 
     if progress_callback:
         progress_callback("Transcribing speech with Whisper...")
 
-    result = model.transcribe(
-        video_path,
-        language=language,
-        word_timestamps=True,
-        verbose=False,
-        fp16=(get_device() == "cuda"),
-        condition_on_previous_text=False,  # False = less hallucination carry-over
-        compression_ratio_threshold=2.0,   # Stricter: rejects more garbled output
-        logprob_threshold=-0.8,            # Stricter: was -1.0, higher = less guessing
-        no_speech_threshold=0.7,           # Stricter: was 0.6, skips more silence
-        temperature=0.0,
-        best_of=1,
-    )
+    try:
+        result = model.transcribe(
+            voice_path,            # Feed cleaned audio, not raw video
+            language=language,
+            word_timestamps=True,
+            verbose=False,
+            fp16=(get_device() == "cuda"),
+            condition_on_previous_text=False,
+            compression_ratio_threshold=2.0,
+            logprob_threshold=-0.8,
+            no_speech_threshold=0.7,
+            temperature=0.0,
+            best_of=1,
+        )
+    finally:
+        # Always clean up temp voice file
+        try:
+            os.remove(voice_path)
+        except Exception:
+            pass
 
     words = []
     for segment in result.get("segments", []):
