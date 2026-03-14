@@ -13,6 +13,7 @@ from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from processor import run_queue, scan_input
+from caption_editor import open_editor
 import pipeline.transcribe as transcribe_module
 
 # ── Colors ────────────────────────────────────────────────────────────────────
@@ -25,6 +26,7 @@ ACCENT_DIM  = "#007a8a"
 SUCCESS     = "#00ff7f"
 WARNING     = "#ffaa00"
 ERROR_RED   = "#ff4444"
+CAPTION_COL = "#FFE600"
 TEXT_BRIGHT = "#f0f0f5"
 TEXT_DIM    = "#6a6a7a"
 BORDER      = "#2a2a35"
@@ -136,6 +138,14 @@ class ClipProcessorApp(tk.Tk):
         self.queue_lb.pack(fill=tk.BOTH, expand=True)
         scroll.config(command=self.queue_lb.yview)
         self.queue_lb.bind("<Delete>", self._remove_selected)
+        self.queue_lb.bind("<Double-Button-1>", self._open_editor_for_selected)
+
+        # Edit captions button
+        edit_row = tk.Frame(frame, bg=BG_CARD)
+        edit_row.pack(fill=tk.X, padx=8, pady=(0, 8))
+        self._btn(edit_row, "✏ EDIT CAPTIONS FOR SELECTED CLIP",
+            self._open_editor_for_selected, CAPTION_COL,
+            font=FONT_SMALL, pady=5).pack(fill=tk.X)
 
     # ── Settings Panel ────────────────────────────────────────────────────────
     def _build_settings_panel(self, parent):
@@ -373,6 +383,20 @@ class ClipProcessorApp(tk.Tk):
         self._refresh_queue()
         if new:
             self._log(f"Added {len(new)} clip(s)", "info")
+
+    def _open_editor_for_selected(self, event=None):
+        """Open caption editor for the currently selected clip."""
+        sel = self.queue_lb.curselection()
+        if not sel:
+            if self.queued_files:
+                # Default to first clip if nothing selected
+                video_path = self.queued_files[0]
+            else:
+                messagebox.showinfo("No clip", "Add a clip to the queue first.")
+                return
+        else:
+            video_path = self.queued_files[sel[0]]
+        open_editor(self, video_path)
 
     def _browse_files(self):
         files = filedialog.askopenfilenames(

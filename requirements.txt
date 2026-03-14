@@ -32,3 +32,7 @@ Pillow>=10.0.0
 
 # Optional: drag & drop support in GUI
 # pip install tkinterdnd2
+
+# Audio playback for caption editor preview (supports Python 3.14)
+sounddevice>=0.4.6
+soundfile>=0.12.1
