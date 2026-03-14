@@ -1,5 +1,5 @@
-# 🎮 CLIP PROCESSOR
-**Auto-edit FPS gameplay clips → smart cuts + zoom + captions**
+# 🎮 TIKTOK/YOUTUBE SHORTS CLIPS
+**Auto-edit gameplay clips → smart cuts + (kinda)zoom + captions**
 
 Takes raw gameplay clips and outputs two polished versions:
 - `clip_clean.mp4` — cut + zoomed, no captions
